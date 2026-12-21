@@ -16,6 +16,7 @@ const today = () => new Date().toISOString().slice(0, 10);
 /** Construye un DiagnosticReport FHIR R4 con el resultado de la IA. */
 export function buildFHIRReport(study, pred) {
   const confidence = fmtPct(pred?.confidence);
+  const disease = diseaseLabel(study.disease_type);
   return {
     resourceType: 'DiagnosticReport',
     id: study.id,
@@ -23,9 +24,10 @@ export function buildFHIRReport(study, pred) {
     code: { text: 'Radiografía de tórax — Análisis IA' },
     subject: { display: study.patient_identifier || 'Paciente sin ID' },
     effectiveDateTime: study.created_at,
+    // cada modelo es binario: un negativo no significa "sin hallazgos"
     conclusion: isPositive(pred)
-      ? `Hallazgo positivo: ${pred.prediction}. Confianza IA: ${confidence}.`
-      : `Sin hallazgos patológicos. Confianza IA: ${confidence}.`,
+      ? `Positivo para ${disease} según la IA. Confianza IA: ${confidence}.`
+      : `Negativo para ${disease} según la IA: no supera el umbral del modelo y no descarta otras patologías. Confianza IA: ${confidence}.`,
     extension: [{
       url: 'https://github.com/JRLR22/rt26-chest-xray/fhir/StructureDefinition/ai-analysis',
       valueString: JSON.stringify({
@@ -54,7 +56,7 @@ export function buildStudiesCSV(studies) {
     return [
       s.id,
       diseaseLabel(s.disease_type),
-      isPositive(pred) ? 'Positivo' : 'Normal',
+      isPositive(pred) ? 'Positivo' : 'Negativo',
       fmtPct(pred?.confidence),
       pred?.is_validated ? 'Sí' : 'No',
       fmtDate(s.created_at),

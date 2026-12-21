@@ -249,7 +249,7 @@ def get_clinical_interpretation(confidence: float, disease: str) -> dict:
             'level':           'Alto',
             'color':           '#22c55e',
             'action_required': False,
-            'message':         'Alta confianza diagnóstica.',
+            'message':         'Alta confianza del modelo (probabilidad no calibrada).',
             'recommendation':  'Correlación clínica recomendada.',
         }
     elif confidence >= thresh['medium']:

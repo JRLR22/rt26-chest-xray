@@ -22,12 +22,16 @@ Spanish.
 ## Features
 
 - Analysis of JPG/PNG images and **DICOM** files, with drag and drop and sample X-rays.
+  DICOM files are stored anonymized (no name, ID or institution data); text that some devices burn
+  into the image itself is not removed.
 - Per-disease results: disease probability, confidence of the verdict and per-model detail
   (DenseNet121, ResNet50, EfficientNet-B0).
 - Interactive slider comparing the original X-ray with the Grad-CAM heatmap.
 - History with filters and CSV export, PDF report per study, per-patient view and dashboard.
 - Radiologist validation workflow (`admin` / `radiologist` roles), with audit log and FHIR export.
-- JWT authentication. Public sign-up creates read-only (`viewer`) accounts; only an administrator can
+- JWT authentication. Public sign-up creates `viewer` accounts: they can run up to 10 analyses per hour
+  (30 for other roles), only see their own studies and cannot validate. After 10 failed sign-in
+  attempts within 15 minutes, sign-in is temporarily blocked. Only an administrator can
   assign other roles, through `GET /auth/users` and `PUT /auth/users/{id}/role`, and every change is
   recorded in the audit log.
 - Responsive, keyboard-accessible interface that respects `prefers-reduced-motion`.
@@ -167,7 +171,7 @@ npm start
 It opens at `http://localhost:3000`.
 
 To show the **"Probar demo sin cuenta"** (try the demo) button, create `frontend-react2/.env` with a
-read-only account (`viewer` role). These values end up visible in the published JavaScript, so do not use
+`viewer` account. These values end up visible in the published JavaScript, so do not use
 a privileged account:
 
 ```

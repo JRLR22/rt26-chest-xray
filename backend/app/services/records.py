@@ -34,7 +34,8 @@ def _save_study_and_prediction(
     db, current_user, contents, filename_str, disease_type_enum,
     disease_str, prediction_label, confidence, probabilities,
     ensemble_detail, processing_time_ms,
-    gradcam_url, yolo_url, seg_url, clinical, crop_points
+    gradcam_url, yolo_url, seg_url, clinical, crop_points,
+    source="upload", dicom_metadata=None, patient_age=None, patient_sex=None,
 ):
     """Guarda Study + Prediction + AuditLog en BD."""
     image_url = storage_service.upload_image(contents, _unique_name("xray"), "xrays")
@@ -46,6 +47,10 @@ def _save_study_and_prediction(
         file_format=Path(filename_str).suffix.lstrip('.'),
         roi_coordinates=json.dumps(crop_points) if crop_points else None,
         disease_type=disease_type_enum,
+        source=source,
+        dicom_metadata=json.dumps(dicom_metadata) if dicom_metadata else None,
+        patient_age=patient_age,
+        patient_sex=patient_sex,
     )
     db.add(study)
     db.flush()

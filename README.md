@@ -21,13 +21,17 @@ Combina un ensemble de tres modelos de clasificación por enfermedad con tres vi
 ## Qué incluye
 
 - Análisis de imágenes JPG/PNG y archivos **DICOM**, con arrastrar y soltar y radiografías de ejemplo.
+  Los DICOM se guardan anonimizados (sin nombre, ID ni datos de la institución); el texto que algunos
+  equipos incrustan en la propia imagen no se elimina.
 - Resultado por enfermedad: probabilidad de enfermedad, confianza del veredicto y detalle por modelo
   (DenseNet121, ResNet50, EfficientNet-B0).
 - Comparador interactivo entre la radiografía original y el mapa de calor Grad-CAM.
 - Historial con filtros y exportación a CSV, informe en PDF por estudio, vista por paciente y dashboard.
 - Flujo de validación por radiólogo (roles `admin` / `radiologist`), con registro de auditoría y
   exportación FHIR.
-- Autenticación con JWT. El registro público crea cuentas de solo lectura (`viewer`); solo un administrador
+- Autenticación con JWT. El registro público crea cuentas `viewer`: pueden analizar con un límite de 10
+  análisis por hora (30 para los demás roles), solo ven sus propios estudios y no validan. Tras 10
+  intentos fallidos de inicio de sesión en 15 minutos se bloquea temporalmente. Solo un administrador
   puede asignar otros roles, con `GET /auth/users` y `PUT /auth/users/{id}/role`, y cada cambio queda en
   la auditoría.
 - Interfaz responsive, accesible con teclado, y que respeta `prefers-reduced-motion`.
@@ -166,8 +170,8 @@ npm start
 
 Se abre en `http://localhost:3000`.
 
-Para mostrar el botón **"Probar demo sin cuenta"**, crea `frontend-react2/.env` con una cuenta de
-solo lectura (rol `viewer`). Estos valores quedan visibles en el JavaScript publicado, así que no uses
+Para mostrar el botón **"Probar demo sin cuenta"**, crea `frontend-react2/.env` con una cuenta
+`viewer`. Estos valores quedan visibles en el JavaScript publicado, así que no uses
 una cuenta con privilegios:
 
 ```

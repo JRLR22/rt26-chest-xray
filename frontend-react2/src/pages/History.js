@@ -18,7 +18,7 @@ const FILTER_OPTIONS = {
   },
   result: {
     label: 'Resultado',
-    options: [['all', 'Todos'], ['positive', 'Positivo'], ['normal', 'Normal']],
+    options: [['all', 'Todos'], ['positive', 'Positivo'], ['normal', 'Negativo']],
   },
   validation: {
     label: 'Validación',

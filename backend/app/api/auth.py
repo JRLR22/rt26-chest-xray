@@ -1,6 +1,6 @@
 """Endpoints de autenticación: registro, login y usuario actual."""
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 from loguru import logger
 
@@ -66,14 +66,19 @@ async def register(user_data: UserCreate, db: Session = Depends(get_db)):
 
 
 @router.post("/login", response_model=Token)
-async def login(credentials: UserLogin, db: Session = Depends(get_db)):
+async def login(credentials: UserLogin, request: Request, db: Session = Depends(get_db)):
     """Inicia sesión con email y contraseña y devuelve un token JWT."""
+    # import local: rate_limit importa get_current_user de este módulo
+    from app.core.rate_limit import ensure_login_allowed, record_login_failure
+
     logger.info(f"Intento de login: {credentials.email}")
+    ensure_login_allowed(request, credentials.email)
 
     user = db.query(User).filter(User.email == credentials.email).first()
 
     if not user:
         logger.warning(f"Usuario no encontrado: {credentials.email}")
+        record_login_failure(request, credentials.email)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Email o contraseña incorrectos"
@@ -81,6 +86,7 @@ async def login(credentials: UserLogin, db: Session = Depends(get_db)):
 
     if not verify_password(credentials.password, user.hashed_password):
         logger.warning(f"Contraseña incorrecta para: {credentials.email}")
+        record_login_failure(request, credentials.email)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Email o contraseña incorrectos"
