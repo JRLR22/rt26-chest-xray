@@ -14,7 +14,7 @@ describe('buildFHIRReport', () => {
     expect(report.resourceType).toBe('DiagnosticReport');
     expect(report.status).toBe('final');
     expect(report.subject.display).toBe('P-001');
-    expect(report.conclusion).toBe('Hallazgo positivo: PNEUMONIA. Confianza IA: 91.2%.');
+    expect(report.conclusion).toBe('Positivo para Neumonía según la IA. Confianza IA: 91.2%.');
   });
 
   test('sin validar queda como preliminary', () => {
@@ -22,7 +22,8 @@ describe('buildFHIRReport', () => {
     const report = buildFHIRReport({ ...study, patient_identifier: null }, pred);
     expect(report.status).toBe('preliminary');
     expect(report.subject.display).toBe('Paciente sin ID');
-    expect(report.conclusion).toMatch(/^Sin hallazgos patológicos/);
+    expect(report.conclusion).toMatch(/^Negativo para Neumonía según la IA/);
+    expect(report.conclusion).toContain('no descarta otras patologías');
   });
 });
 

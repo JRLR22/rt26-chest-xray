@@ -1,7 +1,6 @@
 """Endpoints de análisis: por enfermedad, automático y DICOM."""
 
 import io
-import json
 import time
 from datetime import datetime
 from pathlib import Path
@@ -23,7 +22,7 @@ from app.services.inference import (
     get_validation_metrics, preprocess_image, run_segmentation, run_yolo,
 )
 from app.services.records import _save_study_and_prediction, _unique_name
-from dicom_utils import format_dicom_date
+from dicom_utils import anonymize_dicom, format_dicom_date, parse_dicom_age, stored_metadata
 
 router = APIRouter(tags=["Análisis"])
 
@@ -33,6 +32,9 @@ DISEASES = [
     ('tuberculosis', ['Normal', 'Tuberculosis'],  DiseaseType.TUBERCULOSIS),
 ]
 DISEASE_ENUM = {name: enum for name, _, enum in DISEASES}
+
+# el detalle queda en el log; al cliente no se le exponen rutas ni trazas internas
+ERROR_500 = "Error interno al procesar la imagen. Inténtalo de nuevo o usa otro archivo."
 
 
 def _rank_diseases(tensor) -> list[tuple[str, dict]]:
@@ -78,15 +80,13 @@ def _summary(disease: str, result: dict) -> str:
 
 async def _predict(
     file, disease: str, disease_enum, class_names: list,
-    crop_points, run_yolo_flag: bool,
+    run_yolo_flag: bool,
     run_seg_flag: bool, db, current_user
 ):
     start    = time.time()
     contents = await file.read()
 
     validate_image_file(contents, file.filename, allow_dicom=False)
-
-    points = json.loads(crop_points) if crop_points else None
 
     tensor, original_image = preprocess_image(contents)
 
@@ -128,7 +128,7 @@ async def _predict(
         db, current_user, contents, file.filename, disease_enum,
         disease, prediction_label, confidence, probabilities,
         ensemble_detail, processing_ms,
-        gradcam_url, yolo_url, seg_url, clinical, points
+        gradcam_url, yolo_url, seg_url, clinical, None
     )
 
     response = {
@@ -153,7 +153,6 @@ async def _predict(
             "validation_metrics": get_validation_metrics(disease),
         },
         "processing_time_ms": processing_ms,
-        "roi_used": "manual" if points else "automatic",
     }
 
     if gradcam_url:
@@ -179,7 +178,6 @@ async def _predict(
 @router.post("/predict/pneumonia")
 async def predict_pneumonia(
     file:        UploadFile = File(...),
-    crop_points: str        = Query(None),
     run_yolo:    bool       = Query(True),
     run_seg:     bool       = Query(True),
     db:          Session    = Depends(get_db),
@@ -190,20 +188,19 @@ async def predict_pneumonia(
         return await _predict(
             file, "pneumonia", DiseaseType.PNEUMONIA,
             ["NORMAL", "PNEUMONIA"],
-            crop_points, run_yolo, run_seg, db, current_user
+            run_yolo, run_seg, db, current_user
         )
     except HTTPException:
         raise
-    except Exception as e:
+    except Exception:
         db.rollback()
-        logger.error(f"predict/pneumonia: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.exception("predict/pneumonia falló")
+        raise HTTPException(status_code=500, detail=ERROR_500)
 
 
 @router.post("/predict/covid")
 async def predict_covid(
     file:        UploadFile = File(...),
-    crop_points: str        = Query(None),
     run_yolo:    bool       = Query(True),
     run_seg:     bool       = Query(True),
     db:          Session    = Depends(get_db),
@@ -214,20 +211,19 @@ async def predict_covid(
         return await _predict(
             file, "covid", DiseaseType.COVID,
             ["Normal", "COVID"],
-            crop_points, run_yolo, run_seg, db, current_user
+            run_yolo, run_seg, db, current_user
         )
     except HTTPException:
         raise
-    except Exception as e:
+    except Exception:
         db.rollback()
-        logger.error(f"predict/covid: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.exception("predict/covid falló")
+        raise HTTPException(status_code=500, detail=ERROR_500)
 
 
 @router.post("/predict/tuberculosis")
 async def predict_tuberculosis(
     file:        UploadFile = File(...),
-    crop_points: str        = Query(None),
     run_yolo:    bool       = Query(True),
     run_seg:     bool       = Query(True),
     db:          Session    = Depends(get_db),
@@ -238,14 +234,14 @@ async def predict_tuberculosis(
         return await _predict(
             file, "tuberculosis", DiseaseType.TUBERCULOSIS,
             ["Normal", "Tuberculosis"],
-            crop_points, run_yolo, run_seg, db, current_user
+            run_yolo, run_seg, db, current_user
         )
     except HTTPException:
         raise
-    except Exception as e:
+    except Exception:
         db.rollback()
-        logger.error(f"predict/tuberculosis: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.exception("predict/tuberculosis falló")
+        raise HTTPException(status_code=500, detail=ERROR_500)
 
 
 @router.post("/predict/auto")
@@ -331,10 +327,10 @@ async def predict_auto(
 
     except HTTPException:
         raise
-    except Exception as e:
+    except Exception:
         db.rollback()
-        logger.error(f"predict/auto: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.exception("predict/auto falló")
+        raise HTTPException(status_code=500, detail=ERROR_500)
 
 
 @router.post("/predict/dicom")
@@ -355,13 +351,18 @@ async def predict_dicom(
 
         validate_image_file(contents, file.filename, allow_dicom=True)
 
-        pil_image, dicom_metadata = dicom_to_pil(contents)
+        try:
+            pil_image, dicom_metadata = dicom_to_pil(contents)
+            anonymized = anonymize_dicom(contents)
+        except ValueError as e:
+            # mensajes propios de dicom_utils, sin detalles internos
+            raise HTTPException(status_code=400, detail=str(e))
 
-        # nombre generado, nunca el del cliente: con "../" o una ruta absoluta
-        # escribiría fuera de uploads/, y dos estudios con el mismo nombre se pisarían
+        # se guarda la copia anonimizada, con nombre generado: el del cliente podría
+        # llevar "../" o una ruta absoluta, y dos estudios con el mismo nombre se pisarían
         dicom_path = Path("uploads/dicom") / _unique_name("dicom", "dcm")
         dicom_path.parent.mkdir(parents=True, exist_ok=True)
-        dicom_path.write_bytes(contents)
+        dicom_path.write_bytes(anonymized)
 
         # el resto del pipeline trabaja con bytes de imagen, no con objetos pil
         buf = io.BytesIO()
@@ -410,9 +411,14 @@ async def predict_dicom(
             top_disease, top_result['label'], top_result['confidence'],
             top_result['probabilities'], top_result['ensemble_detail'],
             (time.time() - start) * 1000,
-            gradcam_url, yolo_url, seg_url, clinical, None
+            gradcam_url, yolo_url, seg_url, clinical, None,
+            source="dicom",
+            dicom_metadata=stored_metadata(dicom_metadata),
+            patient_age=parse_dicom_age(dicom_metadata.get("patient_age", "")),
+            patient_sex=dicom_metadata.get("patient_sex") or None,
         )
 
+        # los datos del paciente se devuelven a quien subió el archivo, pero no se guardan
         display_meta = {
             **dicom_metadata,
             "study_date_formatted": format_dicom_date(dicom_metadata.get("study_date", "")),
@@ -440,7 +446,7 @@ async def predict_dicom(
 
     except HTTPException:
         raise
-    except Exception as e:
+    except Exception:
         db.rollback()
-        logger.error(f"predict/dicom: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.exception("predict/dicom falló")
+        raise HTTPException(status_code=500, detail=ERROR_500)

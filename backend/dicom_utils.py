@@ -3,6 +3,8 @@ import pydicom
 import numpy as np
 from PIL import Image
 from pydicom.errors import InvalidDicomError
+from pydicom.pixel_data_handlers.util import apply_modality_lut
+from pydicom.uid import generate_uid
 
 
 def dicom_to_pil(dicom_bytes: bytes) -> tuple[Image.Image, dict]:
@@ -30,11 +32,12 @@ def dicom_to_pil(dicom_bytes: bytes) -> tuple[Image.Image, dict]:
     }
 
     try:
-        img_array = dcm.pixel_array
-    except Exception as e:
-        raise ValueError(f"No se pudo leer pixel array del DICOM: {e}")
+        # rescale slope/intercept: la ventana del equipo se expresa en esas unidades
+        img_array = apply_modality_lut(dcm.pixel_array, dcm)
+    except Exception:
+        raise ValueError("No se pudo leer la imagen del DICOM (formato o compresión no soportados).")
 
-    img_array = img_array.astype(np.float32)
+    img_array = np.asarray(img_array, dtype=np.float32)
 
     # aplica la ventana del equipo (window center/width) si viene en el archivo
     if hasattr(dcm, "WindowCenter") and hasattr(dcm, "WindowWidth"):
@@ -71,3 +74,61 @@ def format_dicom_date(date_str: str) -> str:
     if len(date_str) == 8:
         return f"{date_str[6:8]}/{date_str[4:6]}/{date_str[0:4]}"
     return date_str
+
+
+# datos que identifican al paciente, a quien lo atendió o al lugar y equipo;
+# además se vacían todos los nombres de persona (VR "PN") en cualquier nivel
+IDENTIFYING_TAGS = [
+    "PatientName", "PatientID", "PatientBirthDate", "PatientBirthTime", "PatientAddress",
+    "PatientTelephoneNumbers", "PatientMotherBirthName", "OtherPatientIDs",
+    "OtherPatientIDsSequence", "OtherPatientNames", "MedicalRecordLocator",
+    "AccessionNumber", "StudyID", "InstitutionName", "InstitutionAddress",
+    "InstitutionalDepartmentName", "StationName", "DeviceSerialNumber",
+    "ReferringPhysicianName", "ReferringPhysicianAddress", "PerformingPhysicianName",
+    "NameOfPhysiciansReadingStudy", "OperatorsName", "RequestingPhysician",
+    "PhysiciansOfRecord", "AdmissionID", "IssuerOfPatientID",
+]
+
+
+def anonymize_dicom(dicom_bytes: bytes) -> bytes:
+    """Copia del DICOM sin datos identificativos, para guardarla en disco.
+
+    No borra texto incrustado en los píxeles (algunos equipos lo queman en la imagen).
+    """
+    dcm = pydicom.dcmread(io.BytesIO(dicom_bytes))
+    dcm.remove_private_tags()
+
+    for keyword in IDENTIFYING_TAGS:
+        if keyword in dcm:
+            delattr(dcm, keyword)
+
+    def blank_person_names(dataset, element):
+        if element.VR == "PN":
+            element.value = ""
+    dcm.walk(blank_person_names)
+
+    # los uid originales permiten enlazar el estudio con el sistema del hospital
+    for keyword in ("StudyInstanceUID", "SeriesInstanceUID", "SOPInstanceUID"):
+        if keyword in dcm:
+            setattr(dcm, keyword, generate_uid())
+    if getattr(dcm, "file_meta", None) is not None and "SOPInstanceUID" in dcm:
+        dcm.file_meta.MediaStorageSOPInstanceUID = dcm.SOPInstanceUID
+    dcm.PatientIdentityRemoved = "YES"
+
+    buf = io.BytesIO()
+    dcm.save_as(buf)
+    return buf.getvalue()
+
+
+def stored_metadata(metadata: dict) -> dict:
+    """Subconjunto técnico de los metadatos que se puede guardar en la BD."""
+    keys = ("modality", "manufacturer", "body_part", "kvp", "exposure",
+            "study_description", "series_description")
+    return {k: metadata[k] for k in keys if metadata.get(k)}
+
+
+def parse_dicom_age(age: str) -> int | None:
+    """'045Y' -> 45; las edades en meses, semanas o días (pediatría) -> 0."""
+    if len(age) == 4 and age[:3].isdigit() and age[3] in "YMWD":
+        return int(age[:3]) if age[3] == "Y" else 0
+    return None

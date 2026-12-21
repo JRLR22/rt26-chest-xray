@@ -5,6 +5,7 @@ import time
 
 from fastapi import APIRouter
 from fastapi.responses import JSONResponse
+from loguru import logger
 from sqlalchemy import text
 
 from app.services import inference
@@ -21,7 +22,9 @@ async def health_check():
         with engine.connect() as conn:
             conn.execute(text("SELECT 1"))
     except Exception as e:
-        db_status = f"error: {str(e)}"
+        # /health es público: el detalle va al log, no a la respuesta
+        logger.error(f"health: base de datos no disponible: {e}")
+        db_status = "error"
 
     models_status = {
         "pneumonia":    "pneumonia"    in inference.ensemble_models,

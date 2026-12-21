@@ -38,6 +38,19 @@ class RateLimiter:
             dq.append(now)
             return True, 0
 
+    def blocked(self, key: str, max_requests: int, window_seconds: int) -> tuple[bool, int]:
+        """Como is_allowed, pero sin registrar la petición (para contar solo fallos)."""
+        now = time.time()
+        with self._lock:
+            dq = self._store.get(key)
+            if not dq:
+                return False, 0
+            while dq and dq[0] < now - window_seconds:
+                dq.popleft()
+            if len(dq) >= max_requests:
+                return True, int(window_seconds - (now - dq[0])) + 1
+            return False, 0
+
     def cleanup(self):
         """Borra las claves sin actividad en la última hora."""
         now = time.time()
@@ -51,14 +64,35 @@ _rate_limiter = RateLimiter()
 
 RATE_LIMITS = {
     "predict":    {"max_requests": 30,  "window_seconds": 3600},
+    # viewer es el rol del registro público y de la cuenta demo, cuyas credenciales
+    # quedan en el javascript publicado: puede analizar, pero con un límite menor
+    "predict_viewer": {"max_requests": 10, "window_seconds": 3600},
+    # intentos fallidos de inicio de sesión por ip y correo
+    "login":      {"max_requests": 10,  "window_seconds": 900},
     "report":     {"max_requests": 20,  "window_seconds": 3600},
     "studies":    {"max_requests": 200, "window_seconds": 3600},
     "validate":   {"max_requests": 100, "window_seconds": 3600},
 }
 
 
+def _too_many(cfg: dict, retry_after: int) -> HTTPException:
+    minutes = cfg["window_seconds"] // 60
+    window  = f"{minutes // 60}h" if minutes % 60 == 0 else f"{minutes} min"
+    return HTTPException(
+        status_code=429,
+        detail={
+            "error":       "rate_limit_exceeded",
+            "message":     f"Límite de {cfg['max_requests']} intentos/{window} superado.",
+            "retry_after": retry_after,
+        },
+        headers={"Retry-After": str(retry_after)},
+    )
+
+
 def check_rate_limit(request: Request, current_user: User, operation: str = "predict"):
     """Lanza 429 si el usuario superó el límite de esa operación."""
+    if operation == "predict" and current_user.role == "viewer":
+        operation = "predict_viewer"
     cfg = RATE_LIMITS.get(operation, RATE_LIMITS["predict"])
     # por cuenta y no por ip
     key = f"{operation}:{current_user.id}"
@@ -68,15 +102,27 @@ def check_rate_limit(request: Request, current_user: User, operation: str = "pre
     )
 
     if not allowed:
-        raise HTTPException(
-            status_code=429,
-            detail={
-                "error":        "rate_limit_exceeded",
-                "message":      f"Límite de {cfg['max_requests']} requests/{cfg['window_seconds']//3600}h superado.",
-                "retry_after":  retry_after,
-            },
-            headers={"Retry-After": str(retry_after)},
-        )
+        raise _too_many(cfg, retry_after)
+
+
+def _login_key(request: Request, email: str) -> str:
+    ip = request.client.host if request.client else "desconocida"
+    return f"login:{ip}:{email.strip().lower()}"
+
+
+def ensure_login_allowed(request: Request, email: str):
+    """Lanza 429 si hubo demasiados intentos fallidos recientes (fuerza bruta)."""
+    cfg = RATE_LIMITS["login"]
+    is_blocked, retry_after = _rate_limiter.blocked(
+        _login_key(request, email), cfg["max_requests"], cfg["window_seconds"]
+    )
+    if is_blocked:
+        raise _too_many(cfg, retry_after)
+
+
+def record_login_failure(request: Request, email: str):
+    cfg = RATE_LIMITS["login"]
+    _rate_limiter.is_allowed(_login_key(request, email), cfg["max_requests"], cfg["window_seconds"])
 
 
 # depends no permite pasar la operación como argumento: una función por cada una

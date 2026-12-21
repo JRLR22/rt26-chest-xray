@@ -78,13 +78,22 @@ async def generate_pdf_report(
         is_normal     = 'normal' in pred.prediction.lower()
         result_color  = GREEN    if is_normal else RED
         result_bg     = GREEN_LT if is_normal else RED_LT
-        result_label  = 'NORMAL — Sin hallazgos patológicos' if is_normal else f'POSITIVO — {pred.prediction.upper()}'
 
         disease_display = {
             'COVID':        'COVID-19',
             'PNEUMONIA':    'Neumonía',
             'TUBERCULOSIS': 'Tuberculosis',
         }.get(str(s.disease_type).upper().replace('DISEASETYPE.', ''), str(s.disease_type))
+
+        # cada modelo es binario: un negativo solo dice que esa enfermedad no superó
+        # el umbral, no que la radiografía esté libre de hallazgos
+        result_label = (f'NEGATIVO PARA {disease_display.upper()}' if is_normal
+                        else f'POSITIVO PARA {disease_display.upper()}')
+        threshold_txt = f'{pred.threshold_used * 100:.0f}%' if pred.threshold_used is not None else '—'
+        result_note = (f'La probabilidad no alcanzó el umbral del modelo ({threshold_txt}). '
+                       'No descarta otras patologías.' if is_normal
+                       else f'La probabilidad superó el umbral del modelo ({threshold_txt}). '
+                       'Requiere confirmación por un radiólogo.')
 
         # created_at está en utc; el reporte se imprime en hora de mazatlán
         from datetime import timezone
@@ -223,8 +232,9 @@ async def generate_pdf_report(
         result_table = Table(
             [[
                 Paragraph(
-                    f'<font size="11" color="{result_color.hexval() if hasattr(result_color,"hexval") else "#0d9f6e"}"><b>DIAGNÓSTICO</b></font><br/>'
-                    f'<font size="16"><b>{result_label}</b></font>',
+                    f'<font size="11" color="{result_color.hexval() if hasattr(result_color,"hexval") else "#0d9f6e"}"><b>RESULTADO DE LA IA (PRELIMINAR)</b></font><br/>'
+                    f'<font size="16"><b>{result_label}</b></font><br/>'
+                    f'<font size="8" color="#4a5e7a">{result_note}</font>',
                     ParagraphStyle('res', fontName='Helvetica', fontSize=16,
                                    textColor=result_color, leading=22)
                 ),
@@ -365,7 +375,7 @@ async def generate_pdf_report(
             clin_table = Table(
                 [[
                     Paragraph(
-                        f'<b>Nivel de confianza clínica: {risk_lvl}</b><br/>'
+                        f'<b>Nivel de confianza del modelo: {risk_lvl}</b><br/>'
                         f'<font size="8" color="#4a5e7a">{clinical.get("message","")}</font>',
                         ParagraphStyle('cl', fontName='Helvetica', fontSize=10,
                                        textColor=lvl_color, leading=14)
@@ -430,6 +440,6 @@ async def generate_pdf_report(
 
     except HTTPException:
         raise
-    except Exception as e:
-        logger.error(f'PDF error: {e}')
-        raise HTTPException(status_code=500, detail=str(e))
+    except Exception:
+        logger.exception('PDF error')
+        raise HTTPException(status_code=500, detail='No se pudo generar el informe PDF.')
