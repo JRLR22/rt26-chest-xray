@@ -2,6 +2,9 @@
 
 export const API_URL = process.env.REACT_APP_API_URL || 'http://localhost:8000';
 
+// La API devuelve las imágenes como rutas firmadas relativas (/files/...?exp=&sig=)
+export const fileUrl = (u) => (!u || /^(https?:|blob:|data:)/.test(u)) ? u : `${API_URL}${u}`;
+
 const TOKEN_KEY = 'token';
 const EXPIRED_KEY = 'session_expired';
 

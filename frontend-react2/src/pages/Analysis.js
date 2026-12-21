@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { AlertCircle, RefreshCw, Search, Upload } from 'lucide-react';
-import { api } from '../api/client';
+import { api, fileUrl } from '../api/client';
 import AnalysisResults, { EmptyResults } from '../components/AnalysisResults';
 import DataSources from '../components/DataSources';
 import { MAX_UPLOAD_BYTES, SAMPLES } from '../constants';
@@ -82,7 +82,7 @@ export default function Analysis() {
   };
 
   const openPicker = () => inputRef.current?.click();
-  const previewSrc = preview || (isDicom && result?.gradcam?.heatmap_image) || null;
+  const previewSrc = preview || (isDicom && fileUrl(result?.gradcam?.heatmap_image)) || null;
 
   return (
     <div style={{ display: 'flex', gap: 20, flexWrap: 'wrap', fontFamily: T.font }}>

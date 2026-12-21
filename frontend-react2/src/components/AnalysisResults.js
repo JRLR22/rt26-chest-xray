@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Activity, AlertTriangle, CheckCircle, Eye, Layers, Search } from 'lucide-react';
+import { fileUrl } from '../api/client';
 import { T, btn, card, sectionLabel } from '../theme';
 import { prettyText } from '../utils/format';
 import CompareSlider from './CompareSlider';
@@ -63,13 +64,13 @@ function Visualizations({ result, original }) {
 
       {tab === 'gradcam' && (gradcam?.heatmap_image
         ? (original
-            ? <CompareSlider before={original} after={gradcam.heatmap_image} />
-            : <img src={gradcam.heatmap_image} alt="Grad-CAM" style={imageStyle} />)
+            ? <CompareSlider before={original} after={fileUrl(gradcam.heatmap_image)} />
+            : <img src={fileUrl(gradcam.heatmap_image)} alt="Grad-CAM" style={imageStyle} />)
         : unavailable)}
 
       {tab === 'yolo' && (
         <div>
-          {yolo?.image_url ? <img src={yolo.image_url} alt="Detecciones YOLO" style={{ ...imageStyle, marginBottom: 10 }} /> : unavailable}
+          {yolo?.image_url ? <img src={fileUrl(yolo.image_url)} alt="Detecciones YOLO" style={{ ...imageStyle, marginBottom: 10 }} /> : unavailable}
           {yolo?.detections?.map((d, i) => (
             <div key={i} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '6px 10px', borderRadius: 6, background: T.bg, marginBottom: 4, fontSize: 12 }}>
               <span style={{ color: T.text }}>{d.class_name}</span>
@@ -80,7 +81,7 @@ function Visualizations({ result, original }) {
       )}
 
       {tab === 'seg' && (segmentation?.image_url
-        ? <img src={segmentation.image_url} alt="Segmentación pulmonar" style={imageStyle} />
+        ? <img src={fileUrl(segmentation.image_url)} alt="Segmentación pulmonar" style={imageStyle} />
         : unavailable)}
     </div>
   );
