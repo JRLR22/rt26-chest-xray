@@ -11,6 +11,7 @@ from loguru import logger
 from sqlalchemy.orm import Session
 
 from app.api.auth import get_current_user
+from app.core.file_access import signed_url
 from app.core.rate_limit import rate_limit_predict
 from app.core.validation import validate_image_file
 from app.database.base import get_db
@@ -22,15 +23,62 @@ from app.services.inference import (
     get_validation_metrics, preprocess_image, run_segmentation, run_yolo,
 )
 from app.services.records import _save_study_and_prediction, _unique_name
-from config import settings
 from dicom_utils import format_dicom_date
 
 router = APIRouter(tags=["Análisis"])
 
+DISEASES = [
+    ('pneumonia',    ['NORMAL', 'PNEUMONIA'],    DiseaseType.PNEUMONIA),
+    ('covid',        ['Normal', 'COVID'],         DiseaseType.COVID),
+    ('tuberculosis', ['Normal', 'Tuberculosis'],  DiseaseType.TUBERCULOSIS),
+]
+DISEASE_ENUM = {name: enum for name, _, enum in DISEASES}
+
+
+def _rank_diseases(tensor) -> list[tuple[str, dict]]:
+    """Corre los 3 ensembles y los ordena por probabilidad de enfermedad."""
+    results = {}
+    for disease, class_names, _ in DISEASES:
+        result          = ensemble_predict(disease, tensor)
+        probs_avg       = result['probs_avg']
+        predicted_class = result['predicted_class']
+        results[disease] = {
+            'label':               class_names[predicted_class],
+            'confidence':          result['confidence'],
+            'is_positive':         predicted_class == 1,
+            'probability_disease': float(probs_avg[1]),
+            'threshold_used':      result['threshold'],
+            'probabilities':       {class_names[i]: float(probs_avg[i]) for i in range(len(class_names))},
+            'ensemble_detail':     result['detail'],
+        }
+    return sorted(results.items(), key=lambda x: x[1]['probability_disease'], reverse=True)
+
+
+def _pick_top(ranking: list[tuple[str, dict]]) -> tuple[str, dict]:
+    """La enfermedad a destacar: la más probable entre las que superan su umbral.
+
+    Los umbrales difieren (TB exige 0.75), así que la primera del ranking puede no
+    ser positiva aunque otra sí lo sea. Si ninguna lo supera, se toma la primera
+    solo como referencia.
+    """
+    positives = [item for item in ranking if item[1]['is_positive']]
+    return (positives or ranking)[0]
+
+
+def _summary(disease: str, result: dict) -> str:
+    # siempre la probabilidad de enfermedad, nunca la "confianza" de la clase
+    # predicha, que en un negativo es la probabilidad de Normal
+    pct = result['probability_disease'] * 100
+    thr = result['threshold_used'] * 100
+    if result['is_positive']:
+        return f"Mayor probabilidad de hallazgo: {disease.upper()} ({pct:.1f}%, umbral {thr:.0f}%)."
+    return ("Ningún modelo superó su umbral de decisión. Probabilidad más alta: "
+            f"{disease.upper()} ({pct:.1f}%, umbral {thr:.0f}%).")
+
 
 async def _predict(
     file, disease: str, disease_enum, class_names: list,
-    threshold: float, crop_points, run_yolo_flag: bool,
+    crop_points, run_yolo_flag: bool,
     run_seg_flag: bool, db, current_user
 ):
     start    = time.time()
@@ -93,7 +141,7 @@ async def _predict(
             "prediction":              prediction_label,
             "confidence":              confidence,
             "probabilities":           probabilities,
-            "threshold_used":          threshold,
+            "threshold_used":          result['threshold'],
             "clinical_interpretation": clinical,
         },
         "ensemble": {
@@ -109,12 +157,12 @@ async def _predict(
     }
 
     if gradcam_url:
-        response["gradcam"] = {"available": True, "heatmap_image": gradcam_url}
+        response["gradcam"] = {"available": True, "heatmap_image": signed_url(gradcam_url)}
 
     if run_yolo_flag:
         response["yolo"] = {
             "available":  yolo_url is not None,
-            "image_url":  yolo_url,
+            "image_url":  signed_url(yolo_url),
             "detections": detections,
             "total":      len(detections),
         }
@@ -122,7 +170,7 @@ async def _predict(
     if run_seg_flag:
         response["segmentation"] = {
             "available": seg_url is not None,
-            "image_url": seg_url,
+            "image_url": signed_url(seg_url),
         }
 
     return response
@@ -141,7 +189,7 @@ async def predict_pneumonia(
     try:
         return await _predict(
             file, "pneumonia", DiseaseType.PNEUMONIA,
-            ["NORMAL", "PNEUMONIA"], settings.PNEUMONIA_THRESHOLD,
+            ["NORMAL", "PNEUMONIA"],
             crop_points, run_yolo, run_seg, db, current_user
         )
     except HTTPException:
@@ -165,7 +213,7 @@ async def predict_covid(
     try:
         return await _predict(
             file, "covid", DiseaseType.COVID,
-            ["Normal", "COVID"], settings.COVID_THRESHOLD,
+            ["Normal", "COVID"],
             crop_points, run_yolo, run_seg, db, current_user
         )
     except HTTPException:
@@ -189,7 +237,7 @@ async def predict_tuberculosis(
     try:
         return await _predict(
             file, "tuberculosis", DiseaseType.TUBERCULOSIS,
-            ["Normal", "Tuberculosis"], settings.TB_THRESHOLD,
+            ["Normal", "Tuberculosis"],
             crop_points, run_yolo, run_seg, db, current_user
         )
     except HTTPException:
@@ -218,36 +266,10 @@ async def predict_auto(
 
         tensor, original_image = preprocess_image(contents)
 
-        configs = [
-            ('pneumonia',    ['NORMAL', 'PNEUMONIA'],    DiseaseType.PNEUMONIA),
-            ('covid',        ['Normal', 'COVID'],         DiseaseType.COVID),
-            ('tuberculosis', ['Normal', 'Tuberculosis'],  DiseaseType.TUBERCULOSIS),
-        ]
+        ranking = _rank_diseases(tensor)
+        top_disease, top_result = _pick_top(ranking)
 
-        results = {}
-        for disease, class_names, _ in configs:
-            result = ensemble_predict(disease, tensor)
-            probs_avg       = result['probs_avg']
-            predicted_class = result['predicted_class']
-            results[disease] = {
-                'label':              class_names[predicted_class],
-                'confidence':         result['confidence'],
-                'is_positive':        predicted_class == 1,
-                'probability_disease':float(probs_avg[1]),
-                'probabilities':      {class_names[i]: float(probs_avg[i]) for i in range(len(class_names))},
-                'ensemble_detail':    result['detail'],
-            }
-
-        ranking = sorted(
-            results.items(),
-            key=lambda x: x[1]['probability_disease'],
-            reverse=True
-        )
-
-        top_disease = ranking[0][0]
-        top_result  = ranking[0][1]
-
-        # grad-cam solo de la enfermedad más probable
+        # grad-cam solo de la enfermedad destacada
         gradcam_url   = None
         heatmap_bytes = generate_gradcam(
             top_disease, tensor, original_image,
@@ -273,24 +295,16 @@ async def predict_auto(
                 seg_bytes, _unique_name("seg"), "segmentation"
             )
 
-        top_name   = top_disease.upper()
-        top_conf   = top_result['confidence'] * 100
-        conclusion = f"Mayor probabilidad de hallazgo: {top_name} ({top_conf:.1f}%)."
+        conclusion = _summary(top_disease, top_result)
         if yolo_url:
             conclusion += f" YOLO detectó {len(detections)} hallazgo(s) en la radiografía."
 
         processing_ms = (time.time() - start) * 1000
         clinical      = get_clinical_interpretation(top_result['confidence'], top_disease)
 
-        disease_enum_map = {
-            'pneumonia':    DiseaseType.PNEUMONIA,
-            'covid':        DiseaseType.COVID,
-            'tuberculosis': DiseaseType.TUBERCULOSIS,
-        }
-
         study, pred = _save_study_and_prediction(
             db, current_user, contents, file.filename,
-            disease_enum_map[top_disease],
+            DISEASE_ENUM[top_disease],
             top_disease, top_result['label'], top_result['confidence'],
             top_result['probabilities'], top_result['ensemble_detail'],
             processing_ms,
@@ -307,11 +321,11 @@ async def predict_auto(
                 for i, (d, r) in enumerate(ranking)
             ],
             "conclusion":  conclusion,
-            "gradcam":     {"available": True, "heatmap_image": gradcam_url,
+            "gradcam":     {"available": True, "heatmap_image": signed_url(gradcam_url),
                             "analyzed_disease": top_disease},
-            "yolo":        {"available": yolo_url is not None, "image_url": yolo_url,
+            "yolo":        {"available": yolo_url is not None, "image_url": signed_url(yolo_url),
                             "detections": detections, "total": len(detections)},
-            "segmentation":{"image_url": seg_url},
+            "segmentation":{"image_url": signed_url(seg_url)},
             "processing_time_ms": processing_ms,
         }
 
@@ -343,7 +357,9 @@ async def predict_dicom(
 
         pil_image, dicom_metadata = dicom_to_pil(contents)
 
-        dicom_path = Path("uploads/dicom") / file.filename
+        # nombre generado, nunca el del cliente: con "../" o una ruta absoluta
+        # escribiría fuera de uploads/, y dos estudios con el mismo nombre se pisarían
+        dicom_path = Path("uploads/dicom") / _unique_name("dicom", "dcm")
         dicom_path.parent.mkdir(parents=True, exist_ok=True)
         dicom_path.write_bytes(contents)
 
@@ -354,38 +370,12 @@ async def predict_dicom(
 
         tensor, original_image = preprocess_image(png_bytes)
 
-        configs = [
-            ('pneumonia',    ['NORMAL', 'PNEUMONIA'],    DiseaseType.PNEUMONIA),
-            ('covid',        ['Normal', 'COVID'],         DiseaseType.COVID),
-            ('tuberculosis', ['Normal', 'Tuberculosis'],  DiseaseType.TUBERCULOSIS),
-        ]
-
-        results_dict = {}
-        for disease, class_names, _ in configs:
-            result    = ensemble_predict(disease, tensor)
-            probs_avg = result['probs_avg']
-            predicted_class = result['predicted_class']
-            results_dict[disease] = {
-                'label':              class_names[predicted_class],
-                'confidence':         result['confidence'],
-                'is_positive':        predicted_class == 1,
-                'probability_disease':float(probs_avg[1]),
-                'probabilities':      {class_names[i]: float(probs_avg[i]) for i in range(len(class_names))},
-                'ensemble_detail':    result['detail'],
-            }
-
-        ranking = sorted(
-            results_dict.items(),
-            key=lambda x: x[1]['probability_disease'],
-            reverse=True
-        )
+        ranking = _rank_diseases(tensor)
         ranking_list = [
             {"disease": d, "rank": i + 1, **r}
             for i, (d, r) in enumerate(ranking)
         ]
-
-        top_disease = ranking[0][0]
-        top_result  = ranking[0][1]
+        top_disease, top_result = _pick_top(ranking)
 
         gradcam_url   = None
         heatmap_bytes = generate_gradcam(
@@ -414,15 +404,9 @@ async def predict_dicom(
 
         clinical = get_clinical_interpretation(top_result['confidence'], top_disease)
 
-        disease_enum_map = {
-            'pneumonia':    DiseaseType.PNEUMONIA,
-            'covid':        DiseaseType.COVID,
-            'tuberculosis': DiseaseType.TUBERCULOSIS,
-        }
-
         study, pred = _save_study_and_prediction(
             db, current_user, png_bytes, file.filename,
-            disease_enum_map[top_disease],
+            DISEASE_ENUM[top_disease],
             top_disease, top_result['label'], top_result['confidence'],
             top_result['probabilities'], top_result['ensemble_detail'],
             (time.time() - start) * 1000,
@@ -436,8 +420,7 @@ async def predict_dicom(
         }
 
         conclusion = (
-            f"Mayor probabilidad: {top_result['label']} "
-            f"({top_result['probability_disease']*100:.1f}%). "
+            _summary(top_disease, top_result) + " "
             + (f"YOLO detectó {len(detections)} hallazgo(s). " if yolo_url else "")
             + "Metadatos DICOM extraídos correctamente."
         )
@@ -449,10 +432,10 @@ async def predict_dicom(
             "dicom_metadata": display_meta,
             "ranking":        ranking_list,
             "conclusion":     conclusion,
-            "gradcam":        {"heatmap_image": gradcam_url, "analyzed_disease": top_disease},
-            "yolo":           {"available": yolo_url is not None, "image_url": yolo_url,
+            "gradcam":        {"heatmap_image": signed_url(gradcam_url), "analyzed_disease": top_disease},
+            "yolo":           {"available": yolo_url is not None, "image_url": signed_url(yolo_url),
                                "detections": detections, "total": len(detections)},
-            "segmentation":   {"image_url": seg_url},
+            "segmentation":   {"image_url": signed_url(seg_url)},
         }
 
     except HTTPException:

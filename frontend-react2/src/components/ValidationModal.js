@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { AlertCircle, Check, HelpCircle, RefreshCw, X } from 'lucide-react';
-import { api } from '../api/client';
+import { api, fileUrl } from '../api/client';
 import { T, btn, card, sectionLabel, spin } from '../theme';
 import { diseaseLabel, fmtDate, fmtPct, isPositive } from '../utils/format';
 import { ResultBadge } from './ui';
@@ -64,7 +64,7 @@ export default function ValidationModal({ study, pred, onClose, onSaved }) {
 
         <div style={card({ display: 'flex', gap: 14, marginBottom: 16 })}>
           {study.original_image_url && (
-            <img src={study.original_image_url} alt="Radiografía" style={{
+            <img src={fileUrl(study.original_image_url)} alt="Radiografía" style={{
               width: 72, height: 72, borderRadius: 8, objectFit: 'cover', border: `1px solid ${T.border}`, flexShrink: 0,
             }} />
           )}
@@ -81,7 +81,7 @@ export default function ValidationModal({ study, pred, onClose, onSaved }) {
           <div style={{ display: 'flex', gap: 8, marginBottom: 16, overflowX: 'auto' }}>
             {visuals.map(([url, label]) => (
               <div key={label} style={{ textAlign: 'center', flexShrink: 0 }}>
-                <img src={url} alt={label} style={{ width: 110, height: 90, objectFit: 'cover', borderRadius: 8, border: `1px solid ${T.border}` }} />
+                <img src={fileUrl(url)} alt={label} style={{ width: 110, height: 90, objectFit: 'cover', borderRadius: 8, border: `1px solid ${T.border}` }} />
                 <div style={{ fontSize: 10, color: T.textDim, marginTop: 4, fontWeight: 600 }}>{label}</div>
               </div>
             ))}

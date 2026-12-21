@@ -93,3 +93,26 @@ def test_segmentacion_devuelve_png_512():
     import io
     out = inference.run_segmentation(png_bytes((300, 300)))
     assert Image.open(io.BytesIO(out)).size == (512, 512)
+
+
+def _fixed_ensemble(p_disease):
+    # los 3 modelos dan la misma probabilidad de enfermedad
+    logit = float(np.log(p_disease / (1 - p_disease)))
+    return {name: FixedLogits([0.0, logit]) for name in ("densenet", "resnet", "efficient")}
+
+
+def test_ensemble_aplica_el_umbral_de_tb(monkeypatch):
+    # 0.70 gana por argmax, pero no llega al umbral de TB (0.75)
+    monkeypatch.setitem(inference.ensemble_models, "tuberculosis", _fixed_ensemble(0.70))
+    r = inference.ensemble_predict("tuberculosis", torch.zeros(1, 3, 224, 224))
+    assert r["threshold"] == 0.75
+    assert r["predicted_class"] == 0 and r["confidence"] == pytest.approx(0.30)
+
+    monkeypatch.setitem(inference.ensemble_models, "tuberculosis", _fixed_ensemble(0.80))
+    assert inference.ensemble_predict("tuberculosis", torch.zeros(1, 3, 224, 224))["predicted_class"] == 1
+
+
+def test_ensemble_usa_el_umbral_configurado(monkeypatch):
+    monkeypatch.setitem(inference.ensemble_models, "covid", _fixed_ensemble(0.40))
+    monkeypatch.setattr(inference.settings, "COVID_THRESHOLD", 0.35)
+    assert inference.ensemble_predict("covid", torch.zeros(1, 3, 224, 224))["predicted_class"] == 1

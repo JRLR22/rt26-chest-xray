@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { CheckCircle, ChevronRight, ClipboardList, Clock, Eye, Share2 } from 'lucide-react';
+import { fileUrl } from '../api/client';
 import ValidationModal, { VALIDATION_RESULTS } from '../components/ValidationModal';
 import { EmptyState, ErrorState, Loader, PageHeader, ResultBadge } from '../components/ui';
 import { useStudies } from '../hooks/useStudies';
@@ -28,7 +29,7 @@ function QueueItem({ study, pred, onValidate }) {
       borderLeft: `4px solid ${validated ? T.success : (isPos ? T.danger : T.primary)}`,
     })}>
       {study.original_image_url && (
-        <img src={study.original_image_url} alt="Radiografía" style={{
+        <img src={fileUrl(study.original_image_url)} alt="Radiografía" style={{
           width: 64, height: 64, borderRadius: 8, objectFit: 'cover', border: `1px solid ${T.border}`, flexShrink: 0,
         }} />
       )}

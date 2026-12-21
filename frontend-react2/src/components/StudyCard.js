@@ -1,4 +1,5 @@
 import { Check } from 'lucide-react';
+import { fileUrl } from '../api/client';
 import { T, badge, card } from '../theme';
 import { diseaseLabel, fmtDate, fmtPct, fmtShort, isPositive, latestPrediction } from '../utils/format';
 import { ResultBadge } from './ui';
@@ -14,7 +15,7 @@ export default function StudyCard({ study, showThumbnail = false, shortDate = fa
       borderLeft: `4px solid ${isPos ? T.danger : T.success}`,
     })}>
       {showThumbnail && study.original_image_url && (
-        <img src={study.original_image_url} alt="Radiografía" style={{
+        <img src={fileUrl(study.original_image_url)} alt="Radiografía" style={{
           width: 60, height: 60, borderRadius: 8, objectFit: 'cover',
           border: `1px solid ${T.border}`, flexShrink: 0,
         }} />
