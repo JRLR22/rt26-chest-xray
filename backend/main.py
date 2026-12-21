@@ -1,15 +1,13 @@
 """API de rt26: arranque, middleware y rutas."""
 
-import os
 from contextlib import asynccontextmanager
 
 import torch
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.staticfiles import StaticFiles
 from loguru import logger
 
-from app.api import dashboard, predict, report, studies, system
+from app.api import dashboard, files, predict, report, studies, system
 from app.api.auth import router as auth_router
 from app.core.rate_limit import _rate_limiter
 from app.services import inference, records
@@ -54,11 +52,11 @@ app.add_middleware(
 )
 
 app.include_router(auth_router)
-for module in (system, predict, studies, report, dashboard):
+for module in (system, predict, studies, report, dashboard, files):
     app.include_router(module.router)
 
-os.makedirs("uploads", exist_ok=True)
-app.mount("/uploads", StaticFiles(directory="uploads"), name="uploads")
+# uploads/ ya no se monta como estático: las imágenes se sirven por /files con url firmada
+# (app/api/files.py) y los DICOM originales, con datos del paciente, no se sirven
 
 
 if __name__ == "__main__":

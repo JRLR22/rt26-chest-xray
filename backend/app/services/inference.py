@@ -128,8 +128,21 @@ def preprocess_image(image_bytes: bytes):
     return tensor, image
 
 
+def get_threshold(disease: str) -> float:
+    """Umbral de decisión de la clase enfermedad, según config."""
+    return {
+        'pneumonia':    settings.PNEUMONIA_THRESHOLD,
+        'covid':        settings.COVID_THRESHOLD,
+        'tuberculosis': settings.TB_THRESHOLD,
+    }[disease]
+
+
 def ensemble_predict(disease: str, tensor: torch.Tensor) -> dict:
-    """Soft voting: promedia las probabilidades de los 3 modelos."""
+    """Soft voting: promedia las probabilidades de los 3 modelos.
+
+    La clase final es positiva solo si la probabilidad de enfermedad (índice 1)
+    alcanza el umbral de esa enfermedad; argmax equivaldría a un umbral fijo de 0.5.
+    """
     device     = torch.device(settings.DEVICE)
     tensor     = tensor.to(device)
     models     = ensemble_models[disease]
@@ -144,13 +157,15 @@ def ensemble_predict(disease: str, tensor: torch.Tensor) -> dict:
             detail[name] = probs.tolist()
 
     probs_avg       = np.mean(probs_list, axis=0)
-    predicted_class = int(probs_avg.argmax())
+    threshold       = get_threshold(disease)
+    predicted_class = int(probs_avg[1] >= threshold)
     confidence      = float(probs_avg[predicted_class])
 
     return {
         'probs_avg':       probs_avg,
         'predicted_class': predicted_class,
         'confidence':      confidence,
+        'threshold':       threshold,
         'detail':          detail,
     }
 

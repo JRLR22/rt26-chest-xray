@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from app.api.auth import get_current_user
+from app.core.file_access import signed_url
 from app.core.rate_limit import rate_limit_studies, rate_limit_validate
 from app.database.base import get_db
 from app.models.study import Prediction, Study
@@ -45,7 +46,7 @@ async def get_studies(
         result.append({
             'id':                 str(s.id),
             'disease_type':       s.disease_type,
-            'original_image_url': s.original_image_url,
+            'original_image_url': signed_url(s.original_image_url),
             'file_size':          s.file_size,
             'file_format':        s.file_format,
             'created_at':         s.created_at.isoformat() + 'Z',
@@ -55,9 +56,9 @@ async def get_studies(
                 'confidence':             p.confidence,
                 'probabilities':          json.loads(p.probabilities) if p.probabilities else {},
                 'ensemble_detail':        json.loads(p.ensemble_detail) if p.ensemble_detail else {},
-                'gradcam_image_url':      p.gradcam_image_url,
-                'yolo_image_url':         p.yolo_image_url,
-                'segmentation_image_url': p.segmentation_image_url,
+                'gradcam_image_url':      signed_url(p.gradcam_image_url),
+                'yolo_image_url':         signed_url(p.yolo_image_url),
+                'segmentation_image_url': signed_url(p.segmentation_image_url),
                 'is_validated':           p.is_validated,
                 'validation_result':      p.validation_result,
                 'radiologist_notes':      p.radiologist_notes,
@@ -94,7 +95,7 @@ async def get_study(
         'patient_age':         s.patient_age,
         'patient_sex':         s.patient_sex,
         'disease_type':        s.disease_type,
-        'original_image_url':  s.original_image_url,
+        'original_image_url':  signed_url(s.original_image_url),
         'file_size':           s.file_size,
         'file_format':         s.file_format,
         'roi_coordinates':     json.loads(s.roi_coordinates) if s.roi_coordinates else None,
@@ -108,9 +109,9 @@ async def get_study(
             'model_version':           p.model_version,
             'threshold_used':          p.threshold_used,
             'processing_time_ms':      p.processing_time_ms,
-            'gradcam_image_url':       p.gradcam_image_url,
-            'yolo_image_url':          p.yolo_image_url,
-            'segmentation_image_url':  p.segmentation_image_url,
+            'gradcam_image_url':       signed_url(p.gradcam_image_url),
+            'yolo_image_url':          signed_url(p.yolo_image_url),
+            'segmentation_image_url':  signed_url(p.segmentation_image_url),
             'clinical_interpretation': json.loads(p.clinical_interpretation) if p.clinical_interpretation else {},
             'risk_level':              p.risk_level,
             'is_validated':            p.is_validated,

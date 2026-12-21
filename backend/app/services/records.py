@@ -8,7 +8,7 @@ from pathlib import Path
 from sqlalchemy.orm import Session
 
 from app.models.study import AuditLog, Prediction, Study
-from config import settings
+from app.services.inference import get_threshold
 
 # la crea el lifespan de main.py al arrancar
 storage_service = None
@@ -56,7 +56,8 @@ def _save_study_and_prediction(
         confidence=confidence,
         probabilities=json.dumps(probabilities),
         model_version="ensemble_v2.0",
-        threshold_used=getattr(settings, f"{disease_str.upper()}_THRESHOLD", 0.5),
+        # getattr con f"{disease}_THRESHOLD" daba 0.5 para TB (la variable es TB_THRESHOLD)
+        threshold_used=get_threshold(disease_str),
         processing_time_ms=processing_time_ms,
         gradcam_enabled=True,
         gradcam_image_url=gradcam_url,
